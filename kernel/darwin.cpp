@@ -239,6 +239,34 @@ uint32_t get_guest_flags(const char* host_path, int fd, bool follow) {
   return n == 4 ? flags : 0;
 }
 
+// The Procursus rootless bootstrap: a jailbroken device keeps it at /var/jb, owned by
+// mobile (there is no root to own anything else in a rootless jailbreak). iDroid runs the
+// whole guest as one host user and without root, so this tree is the one place where the
+// guest is authorized as the superuser: apt and dpkg write the database, replace binaries
+// and chown as packages ask, which a real rootless jailbreak's mobile user could not do
+// either -- there, Sileo runs as root. Without this every install ends in
+// "error creating new backup file ... Permission denied".
+bool is_rootless_jb(const char* host_path, int fd) {
+  char buf[4096];
+  if ((!host_path || !*host_path) && fd >= 0) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, buf, sizeof buf - 1);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    host_path = buf;
+  }
+  if (!host_path) return false;
+  if (strncmp(host_path, "/proc/self/fd/", 14) == 0) {
+    ssize_t n = readlink(host_path, buf, sizeof buf - 1);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    host_path = buf;
+  }
+  const char* jb = strstr(host_path, "/private/var/jb");
+  return jb && (jb[15] == 0 || jb[15] == '/');
+}
+
 // Without a recorded owner: the mobile user's home is mobile's (501), the rest root's.
 uint32_t default_owner(const char* host_path, int fd) {
   char buf[4096];
@@ -254,6 +282,8 @@ uint32_t default_owner(const char* host_path, int fd) {
   }
   const char* m = strstr(host_path, "/private/var/mobile");
   if (m && (m[19] == 0 || m[19] == '/')) return 501;
+  const char* jb = strstr(host_path, "/private/var/jb");
+  if (jb && (jb[15] == 0 || jb[15] == '/')) return 501;
   const char* u = strstr(host_path, "/Users/");
   if (u && u[7] != 0 && strncmp(u + 7, "Shared", 6) != 0) return 501;
   return 0;
